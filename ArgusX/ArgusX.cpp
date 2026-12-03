@@ -12,6 +12,7 @@
 #include <atomic>
 #include <vector>
 #include <algorithm>
+#include <unordered_set>
 
 // Parses an integer strictly: the whole token must be consumed, so junk like
 // "100abc" is rejected instead of silently truncating to 100.
@@ -129,6 +130,7 @@ int main(int argc, char* argv[]) {
         // latency there.
         std::vector<std::string> alive_hosts;
         bool do_discovery = !cfg.skip_discovery && hosts.size() > 1;
+        int discovered_count = 0;
 
         if (do_discovery) {
             std::cout << "  " << YELLOW << "[i]" << RESET << " Sweeping " << hosts.size()
@@ -201,21 +203,20 @@ int main(int argc, char* argv[]) {
             std::cout << "  Found " << GREEN << alive_hosts.size() << RESET << " / " << hosts.size()
                 << " hosts alive in " << std::fixed << std::setprecision(2) << disc_elapsed << "s\n\n";
 
-            if (alive_hosts.empty()) {
-                std::cout << "  " << YELLOW << "[i]" << RESET
-                    << " No live hosts found -- nothing to scan.\n";
-                std::cout << "  " << YELLOW << "[i]" << RESET
-                    << " If you expect hosts here, they may be firewalled against the probe\n"
-                    << "      ports -- try again with --no-ping.\n\n";
-                return 0;
-            }
+            // Discovery is only a scheduling hint: hosts that do not answer
+            // these common ports must still receive the requested port scan.
+            std::unordered_set<std::string> discovered(alive_hosts.begin(), alive_hosts.end());
+            discovered_count = static_cast<int>(discovered.size());
+            for (const auto& host : hosts)
+                if (discovered.find(host) == discovered.end())
+                    alive_hosts.push_back(host);
         }
         else {
             alive_hosts = hosts;
         }
 
         std::cout << "  Hosts   : " << alive_hosts.size()
-            << (do_discovery ? " (alive, of " + std::to_string(hosts.size()) + " total)" : "") << "\n\n";
+            << (do_discovery ? " (candidates; " + std::to_string(discovered_count) + " answered discovery)" : "") << "\n\n";
 
         auto t_start = std::chrono::steady_clock::now();
 
@@ -227,7 +228,7 @@ int main(int argc, char* argv[]) {
         for (const auto& host : alive_hosts)
             host_queue.push(host);
 
-        int actual_threads = std::max(1, std::min((int)alive_hosts.size(), host_threads));
+        int actual_threads = std::max(1, std::min({ (int)alive_hosts.size(), host_threads, cfg.threads }));
         int per_host_threads = std::max(1, cfg.threads / actual_threads);
 
         // Live progress indicator for the full scan -- without this, a big

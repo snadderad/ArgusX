@@ -7,6 +7,10 @@
 #include <cstdio>
 #include <cstdint>
 
+namespace {
+    constexpr uint64_t kMaxCidrHosts = 1'048'576;
+}
+
 // ---------------------------------------------------------------------------
 // parse_ports
 // Accepts: "80", "1-1000", "22,80,443", or combos like "22,80,1000-2000".
@@ -148,16 +152,20 @@ std::vector<std::string> parse_cidr(const std::string& cidr) {
         return hosts;
     }
 
-    uint32_t num_addrs = (host_bits >= 32) ? 0xFFFFFFFFu : (1u << host_bits);
-    uint32_t broadcast = network + num_addrs - 1;
+    uint64_t num_addrs = uint64_t{1} << host_bits;
+    uint32_t broadcast = static_cast<uint32_t>(uint64_t{network} + num_addrs - 1);
 
     // Exclude network/broadcast addresses for anything smaller than /31.
     uint32_t first = (host_bits <= 1) ? network : network + 1;
     uint32_t last = (host_bits <= 1) ? broadcast : broadcast - 1;
 
-    hosts.reserve(last - first + 1);
-    for (uint32_t ip = first; ip <= last; ip++)
-        hosts.push_back(u32_to_ip(ip));
+    uint64_t host_count = uint64_t{last} - first + 1;
+    if (host_count > kMaxCidrHosts)
+        throw std::runtime_error("CIDR contains too many hosts (maximum is 1048576): " + cidr);
+
+    hosts.reserve(static_cast<size_t>(host_count));
+    for (uint64_t ip = first; ip <= last; ip++)
+        hosts.push_back(u32_to_ip(static_cast<uint32_t>(ip)));
 
     return hosts;
 }

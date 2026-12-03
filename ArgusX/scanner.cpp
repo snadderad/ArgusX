@@ -2,7 +2,7 @@
 #include "scanner.hpp"
 
 #include <sys/socket.h>
-#include <sys/select.h>
+#include <poll.h>
 #include <sys/types.h>
 #include <netinet/in.h>
 #include <net/if.h>
@@ -47,7 +47,10 @@ bool Scanner::tcp_connect(int port, int timeout_ms) {
     if (sock < 0) return false;
 
     int flags = fcntl(sock, F_GETFL, 0);
-    fcntl(sock, F_SETFL, flags | O_NONBLOCK);
+    if (flags < 0 || fcntl(sock, F_SETFL, flags | O_NONBLOCK) < 0) {
+        close(sock);
+        return false;
+    }
 
     sockaddr_in addr{};
     addr.sin_family = AF_INET;
@@ -60,19 +63,13 @@ bool Scanner::tcp_connect(int port, int timeout_ms) {
         connected = true;
     }
     else if (errno == EINPROGRESS) {
-        fd_set write_set;
-        FD_ZERO(&write_set);
-        FD_SET(sock, &write_set);
-        timeval tv{};
-        tv.tv_sec = timeout_ms / 1000;
-        tv.tv_usec = (timeout_ms % 1000) * 1000;
-
-        int sel = select(sock + 1, nullptr, &write_set, nullptr, &tv);
-        if (sel > 0 && FD_ISSET(sock, &write_set)) {
+        pollfd pfd{ sock, POLLOUT, 0 };
+        int sel;
+        do { sel = poll(&pfd, 1, timeout_ms); } while (sel < 0 && errno == EINTR);
+        if (sel > 0 && (pfd.revents & (POLLOUT | POLLERR | POLLHUP))) {
             int err = 0;
             socklen_t len = sizeof(err);
-            getsockopt(sock, SOL_SOCKET, SO_ERROR, &err, &len);
-            connected = (err == 0);
+            connected = getsockopt(sock, SOL_SOCKET, SO_ERROR, &err, &len) == 0 && err == 0;
         }
     }
 
@@ -85,7 +82,10 @@ bool Scanner::probe_alive(int port, int timeout_ms) {
     if (sock < 0) return false;
 
     int flags = fcntl(sock, F_GETFL, 0);
-    fcntl(sock, F_SETFL, flags | O_NONBLOCK);
+    if (flags < 0 || fcntl(sock, F_SETFL, flags | O_NONBLOCK) < 0) {
+        close(sock);
+        return false;
+    }
 
     sockaddr_in addr{};
     addr.sin_family = AF_INET;
@@ -98,18 +98,16 @@ bool Scanner::probe_alive(int port, int timeout_ms) {
         responded = true; // port open -- definitely alive
     }
     else if (errno == EINPROGRESS) {
-        fd_set write_set;
-        FD_ZERO(&write_set);
-        FD_SET(sock, &write_set);
-        timeval tv{};
-        tv.tv_sec = timeout_ms / 1000;
-        tv.tv_usec = (timeout_ms % 1000) * 1000;
-
-        int sel = select(sock + 1, nullptr, &write_set, nullptr, &tv);
-        if (sel > 0 && FD_ISSET(sock, &write_set)) {
+        pollfd pfd{ sock, POLLOUT, 0 };
+        int sel;
+        do { sel = poll(&pfd, 1, timeout_ms); } while (sel < 0 && errno == EINTR);
+        if (sel > 0 && (pfd.revents & (POLLOUT | POLLERR | POLLHUP))) {
             int err = 0;
             socklen_t len = sizeof(err);
-            getsockopt(sock, SOL_SOCKET, SO_ERROR, &err, &len);
+            if (getsockopt(sock, SOL_SOCKET, SO_ERROR, &err, &len) != 0) {
+                close(sock);
+                return false;
+            }
             // err == 0 -> port open. ECONNREFUSED -> a RST came back, so
             // something answered even though this port is closed. Any other
             // error (ENETUNREACH, EHOSTUNREACH, etc.) means the attempt

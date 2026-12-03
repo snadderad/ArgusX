@@ -60,7 +60,10 @@ bool Scanner::tcp_connect(int port, int timeout_ms) {
     if (sock == INVALID_SOCKET) return false;
 
     u_long mode = 1; // non-blocking, so we can bound connect time ourselves
-    ioctlsocket(sock, FIONBIO, &mode);
+    if (ioctlsocket(sock, FIONBIO, &mode) == SOCKET_ERROR) {
+        closesocket(sock);
+        return false;
+    }
 
     sockaddr_in addr{};
     addr.sin_family = AF_INET;
@@ -84,8 +87,7 @@ bool Scanner::tcp_connect(int port, int timeout_ms) {
         if (sel > 0 && FD_ISSET(sock, &write_set)) {
             int err = 0;
             int len = sizeof(err);
-            getsockopt(sock, SOL_SOCKET, SO_ERROR, reinterpret_cast<char*>(&err), &len);
-            connected = (err == 0);
+            connected = getsockopt(sock, SOL_SOCKET, SO_ERROR, reinterpret_cast<char*>(&err), &len) == 0 && err == 0;
         }
     }
 
@@ -98,7 +100,10 @@ bool Scanner::probe_alive(int port, int timeout_ms) {
     if (sock == INVALID_SOCKET) return false;
 
     u_long mode = 1;
-    ioctlsocket(sock, FIONBIO, &mode);
+    if (ioctlsocket(sock, FIONBIO, &mode) == SOCKET_ERROR) {
+        closesocket(sock);
+        return false;
+    }
 
     sockaddr_in addr{};
     addr.sin_family = AF_INET;
@@ -124,7 +129,10 @@ bool Scanner::probe_alive(int port, int timeout_ms) {
             if (sel > 0 && FD_ISSET(sock, &write_set)) {
                 int err = 0;
                 int len = sizeof(err);
-                getsockopt(sock, SOL_SOCKET, SO_ERROR, reinterpret_cast<char*>(&err), &len);
+                if (getsockopt(sock, SOL_SOCKET, SO_ERROR, reinterpret_cast<char*>(&err), &len) == SOCKET_ERROR) {
+                    closesocket(sock);
+                    return false;
+                }
                 // err == 0 -> port open. WSAECONNREFUSED -> a RST came back,
                 // so something answered even though this port is closed.
                 // Any other error (host/net unreachable, etc.) means the

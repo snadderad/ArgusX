@@ -1,9 +1,8 @@
 # ArgusX
 
 A fast, multithreaded TCP port scanner written in C++. Point it at a host, a
-hostname, or a whole CIDR block and it'll chew through the port list with as
-many threads as you throw at it, grab banners if you want them, and print a
-clean colored summary when it's done.
+hostname, or a CIDR block, set a thread budget, and it will print a colored
+summary of open ports. Banner grabbing is optional.
 
 No dependencies outside the standard library and your OS's socket API.
 
@@ -22,6 +21,7 @@ No dependencies outside the standard library and your OS's socket API.
 - TCP connect scanning with a configurable per-port timeout
 - Port ranges, lists, and combos: `80`, `1-1000`, `22,80,443`, `22,80,1000-2000`
 - Single host, hostname, or CIDR block (`192.168.1.0/24`) as the target
+- CIDR ranges are limited to 1,048,576 usable hosts to bound memory use
 - No target given at all? It auto-detects your local subnet and scans that
 - Optional banner grabbing on open ports
 - Basic service name guessing off a small table of well-known ports
@@ -46,7 +46,7 @@ every host on it.
 |---------------------|-----------------------------------|
 | `192.168.1.10`       | single host / IP                 |
 | `example.com`        | hostname                         |
-| `192.168.1.0/24`     | CIDR block (every usable host)   |
+| `192.168.1.0/24`     | CIDR block (every usable host; maximum 1,048,576) |
 
 **Port formats:**
 
@@ -64,6 +64,7 @@ every host on it.
 | `--threads <n>`  | 500     | port-scanning threads                 |
 | `--hosts <n>`    | 10      | parallel host threads (CIDR scans)    |
 | `--banner`       | off     | grab service banners on open ports    |
+| `--no-ping`      | off     | skip the quick host-discovery sweep    |
 
 **Examples:**
 
@@ -74,10 +75,15 @@ argusX 10.0.0.0/24 -p 22,80,443
 argusX -p 1-1000              # no host -> auto-detect local subnet
 ```
 
-When scanning a CIDR block, the total thread budget (`--threads`) gets
-split across the number of hosts actually being worked on at once
-(`--hosts`), so a scan of a /24 with the defaults isn't going to fire 500
-threads at every single host simultaneously — it divides it up sensibly.
+For CIDR scans, the quick discovery sweep checks common ports to prioritize
+responsive hosts. It does not filter the scan: every host in the requested
+range still receives the requested port scan, including hosts that filter
+the discovery ports. `--no-ping` skips this prioritization sweep.
+
+`--threads` is the maximum number of port-scanning workers active at once
+across all hosts. `--hosts` limits how many hosts are scanned concurrently;
+when there are fewer port threads than host workers, the thread budget also
+limits the number of concurrent hosts.
 
 ## How it's put together
 
@@ -85,9 +91,9 @@ threads at every single host simultaneously — it divides it up sensibly.
 |--------------------|------------------------------------------------------------------|
 | `ArgusX.cpp`       | argument parsing, host-queue orchestration, entry point         |
 | `scanner.hpp`      | `Scanner` class and shared types (`ScanConfig`, `PortResult`)    |
-| `scanner.cpp`      | POSIX backend — raw sockets, non-blocking connect + `select`     |
+| `scanner.cpp`      | POSIX backend — raw sockets, non-blocking connect + `poll`       |
 | `scanner_win.cpp`  | Winsock backend — same logic, Windows APIs                       |
-| `common.cpp`       | port-string parsing, CIDR-to-host-list expansion                |
+| `common.cpp`       | port-string parsing, bounded CIDR-to-host-list expansion         |
 | `UI.hpp`           | terminal output — the animated rainbow banner, hit table, usage  |
 
 Both scanner backends live in the same source tree and get gated by
